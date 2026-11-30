@@ -1,0 +1,124 @@
+
+name: CI/CD - Terraform Docker
+
+on:
+  push:
+    branches:
+      - main
+      - 'feature/**'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-cd-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate Python and Terraform
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: app/requirements.txt
+
+      - name: Install Python dependencies
+        run: python -m pip install -r app/requirements.txt
+
+      - name: Run parser, API and JSON tests
+        working-directory: app
+        run: python -m unittest discover -s tests -v
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: '1.16.5'
+          terraform_wrapper: false
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive
+
+      - name: Initialize Terraform for validation
+        run: terraform init -backend=false -input=false -lockfile=readonly
+
+      - name: Validate Terraform configuration
+        run: terraform validate -no-color
+
+  deploy:
+    name: Deploy and smoke test Docker
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' }}
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: '1.16.5'
+          terraform_wrapper: false
+
+      - name: Verify Docker and prepare local data directory
+        run: |
+          docker version
+          docker info --format '{{.ServerVersion}}'
+          jq --version
+          mkdir -p data
+
+      - name: Initialize Terraform
+        id: terraform_init
+        run: terraform init -input=false -lockfile=readonly
+
+      - name: Plan Docker infrastructure
+        run: terraform plan -input=false -out=ci.tfplan -no-color
+
+      - name: Apply Terraform plan
+        run: terraform apply -input=false -auto-approve -no-color ci.tfplan
+
+      - name: Wait for Flask and Redis health
+        run: ./scripts/wait-for-health.sh
+
+      - name: Inspect running containers and network
+        run: |
+          docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
+          docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' hsr-network
+          curl --fail --silent --show-error http://127.0.0.1:5000/health | jq -e '.status == "ok" and .redis == "connected"'
+
+      - name: Execute live application verification
+        run: ./test.sh
+
+      - name: Check deployed Terraform state for drift
+        run: terraform plan -input=false -detailed-exitcode -no-color
+
+      - name: Add deployment results to workflow summary
+        run: |
+          {
+            echo '## Terraform + Docker verification'
+            echo '- Infrastructure deployed successfully on a GitHub-hosted Ubuntu runner.'
+            echo '- Flask communicated with Redis by container hostname.'
+            echo '- Synthetic imports, JSON deduplication and unit tests passed.'
+            echo '- Second Terraform plan found no changes.'
+            echo '- The environment is temporary and will be destroyed at the end of this run.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Destroy ephemeral Terraform infrastructure
+        if: ${{ always() && steps.terraform_init.outcome == 'success' }}
+        run: terraform destroy -auto-approve -input=false -no-color
