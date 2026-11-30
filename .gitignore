@@ -1,0 +1,31 @@
+# Terraform state, downloads and plans
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+terraform.tfvars
+terraform.tfvars.json
+*.auto.tfvars
+*.auto.tfvars.json
+# Keep .terraform.lock.hcl committed!
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# Private HSR information
+data/*
+!data/.gitkeep
+**/data_2
+**/data_2.*
+.env
+.env.*
+*.authkey
+
+# Evidence folder
+evidence/
+.DS_Store
