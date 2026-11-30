@@ -53,8 +53,8 @@ resource "docker_container" "redis" {
 }
 
 resource "docker_container" "flask" {
-  name  = "hsr-flask"
-  image = docker_image.flask.image_id
+  name       = "hsr-flask"
+  image      = docker_image.flask.image_id
   depends_on = [docker_container.redis]
   networks_advanced {
     name = docker_network.hsr.name
