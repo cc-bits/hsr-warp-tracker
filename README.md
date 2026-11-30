@@ -79,6 +79,22 @@ Import the sample records again to confirm duplicates are not counted. Run the a
 ./test.sh
 ```
 
+**Clear stored data without destroying the infrastructure:** To reset the tracker while keeping both Docker containers and the Terraform-managed resources running, stop any active imports and run these commands from the repository root. If you want to retain a copy of your warp history, first back up `data/warps.json` somewhere safe.
+
+```bash
+# Remove the saved warp-history archive (Flask will treat it as empty).
+rm -f data/warps.json
+
+# Clear only this application's Redis statistics (not the whole Redis database).
+docker exec redis redis-cli DEL warp_stats
+
+# Confirm both stores now report empty data.
+curl -s http://127.0.0.1:5000/api/warps | jq
+curl -s http://127.0.0.1:5000/api/stats | jq
+```
+
+After refreshing the dashboard, the total and new warp counts should display `0`, the last import should display `Never`, and the warp list should be empty. This **deletes the stored history and statistics**, but does **not** stop the containers, delete the Redis volume, or require `terraform apply` or `terraform destroy`. New imports can be performed immediately.
+
 **Test persistence:** After importing, note the statistics, remove the Redis container, and let Terraform recreate it:
 
 ```bash
