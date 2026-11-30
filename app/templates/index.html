@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>HSR Warp Tracker</title>
+  <style>
+    body { background:#111827; color:#e5e7eb; font:16px system-ui;
+           padding:26px; margin:0; }
+    main { max-width:950px; margin:auto; }
+    .muted { color:#9ca3af; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,
+            minmax(190px,1fr)); gap:14px; margin:25px 0; }
+    .card,section { background:#1f2937; border:1px solid #374151;
+                    border-radius:12px; padding:18px; }
+    section { margin-bottom:20px; }
+    .metric { font-size:24px; font-weight:700; margin-top:8px; }
+    button { background:#6366f1; color:white; padding:10px 14px;
+             border:0; border-radius:8px; cursor:pointer; }
+    button:disabled { opacity:.5; }
+    input { max-width:100%; margin:10px 0; }
+    .scroll { overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; }
+    th,td { text-align:left; padding:10px; border-bottom:1px solid #374151; }
+  </style>
+</head>
+<body><main>
+  <h1>HSR Warp Tracker</h1>
+  <p class="muted">JSON warp archive + persistent Redis import statistics</p>
+
+  <div class="grid">
+    <div class="card"><div class="muted">Last successful import</div>
+      <div class="metric" id="last">Never</div></div>
+    <div class="card"><div class="muted">Total warps saved</div>
+      <div class="metric" id="total">0</div></div>
+    <div class="card"><div class="muted">New warps last import</div>
+      <div class="metric" id="new">0</div></div>
+  </div>
+
+  <section>
+    <h2>Import data_2</h2>
+    <p class="muted">Open HSR's Warp History, then select its data_2
+      cache file. The raw file is not saved by this application.</p>
+    <form id="upload-form">
+      <input type="file" name="file" required>
+      <button id="upload-button" type="submit">Import history</button>
+    </form>
+    <p id="status" aria-live="polite"></p>
+  </section>
+
+  <section><h2>Recent warps</h2><div class="scroll"><table>
+    <thead><tr><th>Time</th><th>Item</th><th>Rarity</th>
+      <th>Pool</th><th>Account</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div></section>
+</main>
+<script>
+const pools = {'1':'Standard','2':'Departure','11':'Character Event',
+  '12':'Light Cone Event','21':'Character Collab','22':'Light Cone Collab'};
+
+async function refresh() {
+  try {
+    const [a,b] = await Promise.all([fetch('/api/stats'),fetch('/api/warps')]);
+    if (!a.ok || !b.ok) throw Error('Backend unavailable');
+    const stats = await a.json(), history = await b.json();
+    document.getElementById('last').textContent = stats.last_import_at
+      ? new Date(stats.last_import_at).toLocaleString() : 'Never';
+    document.getElementById('total').textContent = stats.total_warps;
+    document.getElementById('new').textContent = stats.last_import_new;
+    const rows = document.getElementById('rows');
+    rows.replaceChildren();
+    for (const r of history.recent) {
+      const tr = document.createElement('tr');
+      for (const value of [r.time,r.name,`${r.rank_type} star`,
+                            pools[r.gacha_type] || r.gacha_type,r.uid]) {
+        const td = document.createElement('td');
+        td.textContent = value || '-'; // Never insert user data as HTML.
+        tr.appendChild(td);
+      }
+      rows.appendChild(tr);
+    }
+  } catch (e) {
+    document.getElementById('status').textContent = 'Could not refresh data.';
+  }
+}
+
+document.getElementById('upload-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const button = document.getElementById('upload-button');
+  const status = document.getElementById('status');
+  button.disabled = true;
+  status.textContent = 'Importing (pagination can take some time)...';
+  try {
+    const response = await fetch('/import', {
+      method:'POST', body:new FormData(e.target)
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || 'Import failed');
+    await refresh();
+    status.textContent = `Imported ${result.new_warps} new warps; ` +
+      `${result.total_warps} total saved.`;
+  } catch (error) {
+    status.textContent = error.message;
+  } finally { button.disabled = false; }
+});
+refresh();
+</script></body></html>
